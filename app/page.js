@@ -13,7 +13,6 @@ import {
   crearRectangulo,
   obtenerGeometriaGeocerca,
   obtenerPuntosGeocerca,
-  distanciaMetros,
   geocercasQueContienenPunto,
   calcularDimensionesGeocerca,
   etiquetaTipoGeocerca,
@@ -41,6 +40,7 @@ export default function Home() {
   const cargaEnCursoRef = useRef(false);
   const herramientaDibujoRef = useRef(null);
   const puntosDibujoRef = useRef([]);
+  const alertaTimerRef = useRef(null);
 
   const [correo, setCorreo] = useState('');
   const [contrasena, setContrasena] = useState('');
@@ -56,6 +56,7 @@ export default function Home() {
   const [dispositivos, setDispositivos] = useState([]);
   const [geocercas, setGeocercas] = useState([]);
   const [eventos, setEventos] = useState([]);
+  const [alertaEvento, setAlertaEvento] = useState(null);
   const [dispositivoSeleccionadoId, setDispositivoSeleccionadoId] = useState(null);
   const [error, setError] = useState('');
   const [ultimaConsulta, setUltimaConsulta] = useState(null);
@@ -73,6 +74,11 @@ export default function Home() {
   const [geocercaEditando, setGeocercaEditando] = useState(null);
   const [guardandoGeocerca, setGuardandoGeocerca] = useState(false);
   const [mensajeDibujo, setMensajeDibujo] = useState('');
+
+  const dispositivosRef = useRef([]);
+  useEffect(() => {
+    dispositivosRef.current = dispositivos;
+  }, [dispositivos]);
 
   // Sincronización de tema
   useEffect(() => {
@@ -218,7 +224,7 @@ export default function Home() {
         }))
       );
 
-      // Orden cronológico descendente: si salida y entrada ocurren juntas, salida va primero en el tiempo (más abajo) y entrada después (más arriba)
+      // Orden cronológico descendente: si salida y entrada ocurren juntas, salida va antes en el tiempo y entrada arriba
       const ordenTipo = { salida: 1, cruce: 2, entrada: 3 };
       const eventosOrdenados = [...(resEv.data ?? [])].sort((a, b) => {
         const tA = new Date(a.ocurrido_en).getTime();
@@ -240,7 +246,33 @@ export default function Home() {
     }
   }, []);
 
-  // Sincronización en tiempo real (WebSockets) + polling de respaldo
+  // Enriquecer datos con ocupantes y ubicaciones dentro de zonas
+  const dispositivosEnriquecidos = useMemo(() => {
+    return dispositivos.map((disp) => {
+      const u = disp.ultima_ubicacion;
+      const dentroDe = u
+        ? geocercasQueContienenPunto(u.latitud, u.longitud, geocercas)
+        : [];
+      return { ...disp, geocercasActuales: dentroDe };
+    });
+  }, [dispositivos, geocercas]);
+
+  const geocercasEnriquecidas = useMemo(() => {
+    return geocercas.map((geo) => {
+      const ocupantes = dispositivosEnriquecidos
+        .filter((d) => d.geocercasActuales?.some((g) => g.id === geo.id))
+        .map((d) => d.nombre);
+      return { ...geo, dispositivosDentro: ocupantes };
+    });
+  }, [geocercas, dispositivosEnriquecidos]);
+
+  // Ref para acceder a geocercas enriquecidas en eventos de Mapbox y Realtime sin cierres obsoletos
+  const geocercasRef = useRef([]);
+  useEffect(() => {
+    geocercasRef.current = geocercasEnriquecidas;
+  }, [geocercasEnriquecidas]);
+
+  // Sincronización en tiempo real (WebSockets) + alertas flotantes + polling de respaldo
   useEffect(() => {
     if (rol !== 'admin' || !supabase) return;
 
@@ -268,7 +300,28 @@ export default function Home() {
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'eventos_geocerca' },
-        () => {
+        (payload) => {
+          const ev = payload.new;
+          if (ev) {
+            const nombreDisp =
+              dispositivosRef.current.find((d) => d.id === ev.dispositivo_id)?.nombre ??
+              'Dispositivo';
+            const nombreGeo =
+              geocercasRef.current.find((g) => g.id === ev.geocerca_id)?.nombre ?? 'Zona';
+
+            setAlertaEvento({
+              id: ev.id,
+              tipo: ev.tipo,
+              dispositivo: nombreDisp,
+              geocerca: nombreGeo,
+              hora: fecha(ev.ocurrido_en),
+            });
+
+            if (alertaTimerRef.current) window.clearTimeout(alertaTimerRef.current);
+            alertaTimerRef.current = window.setTimeout(() => {
+              setAlertaEvento(null);
+            }, 6000);
+          }
           cargarDatos({ silencioso: true });
         }
       )
@@ -287,35 +340,10 @@ export default function Home() {
 
     return () => {
       window.clearInterval(intervalo);
+      if (alertaTimerRef.current) window.clearTimeout(alertaTimerRef.current);
       supabase.removeChannel(canalRealtime);
     };
   }, [rol, cargarDatos]);
-
-  // Enriquecer datos con ocupantes y ubicaciones dentro de zonas
-  const dispositivosEnriquecidos = useMemo(() => {
-    return dispositivos.map((disp) => {
-      const u = disp.ultima_ubicacion;
-      const dentroDe = u
-        ? geocercasQueContienenPunto(u.latitud, u.longitud, geocercas)
-        : [];
-      return { ...disp, geocercasActuales: dentroDe };
-    });
-  }, [dispositivos, geocercas]);
-
-  const geocercasEnriquecidas = useMemo(() => {
-    return geocercas.map((geo) => {
-      const ocupantes = dispositivosEnriquecidos
-        .filter((d) => d.geocercasActuales?.some((g) => g.id === geo.id))
-        .map((d) => d.nombre);
-      return { ...geo, dispositivosDentro: ocupantes };
-    });
-  }, [geocercas, dispositivosEnriquecidos]);
-
-  // Ref para acceder a geocercas enriquecidas en eventos de Mapbox sin cierres obsoletos
-  const geocercasRef = useRef([]);
-  useEffect(() => {
-    geocercasRef.current = geocercasEnriquecidas;
-  }, [geocercasEnriquecidas]);
 
   // Trazar línea punteada del recorrido reciente del dispositivo seleccionado
   useEffect(() => {
@@ -411,7 +439,7 @@ export default function Home() {
         return;
       }
 
-      // 1. Clic en dispositivo: abrir popup y seleccionar para trazar su ruta
+      // 1. Clic en dispositivo: abrir popup seguro y seleccionar para trazar su ruta
       if (mapa.getLayer('dispositivos-puntos')) {
         const elementos = mapa.queryRenderedFeatures(evento.point, {
           layers: ['dispositivos-puntos'],
@@ -422,11 +450,21 @@ export default function Home() {
 
           const contenido = document.createElement('div');
           contenido.className = 'map-popup-content';
-          contenido.innerHTML = `
-            <strong>${prop.nombre || 'Dispositivo'}</strong>
-            <p>${prop.enLinea ? 'En línea' : 'Inactivo / sin señal'}</p>
-            ${prop.fecha ? `<p>Última: ${prop.fecha}</p>` : ''}
-          `;
+          const titulo = document.createElement('strong');
+          titulo.textContent = prop.nombre || 'Dispositivo';
+          contenido.appendChild(titulo);
+
+          const estado = document.createElement('p');
+          estado.textContent =
+            String(prop.enLinea) === 'true' ? 'En línea' : 'Inactivo / sin señal';
+          contenido.appendChild(estado);
+
+          if (prop.fecha) {
+            const ultima = document.createElement('p');
+            ultima.textContent = `Última: ${prop.fecha}`;
+            contenido.appendChild(ultima);
+          }
+
           new mapboxgl.Popup({ offset: 12, closeButton: true })
             .setLngLat(elementos[0].geometry.coordinates.slice())
             .setDOMContent(contenido)
@@ -435,7 +473,7 @@ export default function Home() {
         }
       }
 
-      // 2. Clic en Geocerca: popup con dimensiones y ocupantes
+      // 2. Clic en Geocerca: popup seguro con dimensiones y ocupantes
       const capasGeocerca = ['geocercas-relleno', 'geocercas-borde'].filter((id) =>
         mapa.getLayer(id)
       );
@@ -460,15 +498,27 @@ export default function Home() {
                 ? geo.dispositivosDentro.join(', ')
                 : 'Ninguno';
 
+            const contenido = document.createElement('div');
+            contenido.className = 'map-popup-content';
+
+            const titulo = document.createElement('strong');
+            titulo.textContent = geo.nombre;
+            contenido.appendChild(titulo);
+
+            const detalle = document.createElement('p');
+            detalle.textContent = `${etiquetaTipoGeocerca(geo)}${dimTexto ? ` · ${dimTexto}` : ''}`;
+            contenido.appendChild(detalle);
+
+            const ocupantes = document.createElement('p');
+            const label = document.createElement('strong');
+            label.textContent = 'Dentro: ';
+            ocupantes.appendChild(label);
+            ocupantes.appendChild(document.createTextNode(dentro));
+            contenido.appendChild(ocupantes);
+
             new mapboxgl.Popup({ offset: 10, closeButton: true })
               .setLngLat(evento.lngLat)
-              .setHTML(`
-                <div class="map-popup-content">
-                  <strong>${geo.nombre}</strong>
-                  <p>${etiquetaTipoGeocerca(geo)} ${dimTexto ? `· ${dimTexto}` : ''}</p>
-                  <p><strong>Dentro:</strong> ${dentro}</p>
-                </div>
-              `)
+              .setDOMContent(contenido)
               .addTo(mapa);
           }
         }
@@ -829,6 +879,7 @@ export default function Home() {
     setDibujoFinalizado(!modoDibujo && nuevos.length >= minimo);
     setMensajeDibujo(nuevos.length ? `${nuevos.length} punto(s) restantes.` : 'Sin puntos.');
   }
+
   function reanudarDibujo() {
     if (!mapaRef.current || !mapaListo) return;
     herramientaDibujoRef.current = { tipo: tipoGeocerca };
@@ -843,6 +894,7 @@ export default function Home() {
     );
     mapaRef.current.getCanvas().style.cursor = 'crosshair';
   }
+
   function cancelarEditor() {
     herramientaDibujoRef.current = null;
     puntosDibujoRef.current = [];
@@ -1084,6 +1136,37 @@ export default function Home() {
               <div ref={mapaContenedor} className="map-canvas" />
             )}
 
+            {/* Alerta emergente en tiempo real (Supabase Realtime) */}
+            {alertaEvento && (
+              <div
+                className={`map-realtime-toast toast-${alertaEvento.tipo}`}
+                role="status"
+                aria-live="polite"
+              >
+                <span className="toast-dot" />
+                <div className="toast-copy">
+                  <strong>
+                    {alertaEvento.tipo === 'entrada'
+                      ? 'Entrada a geocerca'
+                      : alertaEvento.tipo === 'salida'
+                      ? 'Salida de geocerca'
+                      : 'Cruce de línea'}
+                  </strong>
+                  <span>
+                    {alertaEvento.dispositivo} · {alertaEvento.geocerca}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="toast-close"
+                  onClick={() => setAlertaEvento(null)}
+                  aria-label="Cerrar alerta"
+                >
+                  ×
+                </button>
+              </div>
+            )}
+
             {/* Barra flotante de herramientas de dibujo en la esquina superior derecha */}
             <BarraHerramientas
               editorGeocercaAbierto={editorGeocercaAbierto}
@@ -1099,7 +1182,7 @@ export default function Home() {
               centrarMapa={centrarMapa}
             />
 
-            {/* Editor de geocercas flotante */}
+            {/* Editor de geocercas flotante acoplado a la barra */}
             <EditorGeocerca
               editorGeocercaAbierto={editorGeocercaAbierto}
               geocercaEditando={geocercaEditando}

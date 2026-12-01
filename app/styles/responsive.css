@@ -301,3 +301,29 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Dentro de @media (max-width: 760px): */
+  .gps-app:not(.login-page):not(.login-loading) .draw-editor {
+    top: 18px;
+    right: 72px;
+    left: 12px;
+    width: auto;
+    max-height: calc(100% - 36px);
+  }
+
+/* Dentro de @media (max-width: 640px): */
+  .gps-app:not(.login-page):not(.login-loading) .draw-editor {
+    top: 14px;
+    right: 68px;
+    bottom: auto;
+    left: 10px;
+    width: auto;
+    max-height: calc(100% - 28px);
+    padding: 12px;
+  }
+
+/* Dentro de @media (max-width: 380px): */
+  .gps-app:not(.login-page):not(.login-loading) .draw-editor {
+    right: 62px;
+    left: 8px;
+  }

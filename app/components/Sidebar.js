@@ -83,7 +83,7 @@ export default function Sidebar({
           </button>
         </div>
         <div className="sidebar-sync-line">
-          <span className={`status-dot ${ultimaConsulta ? 'is-active' : 'is-inactive'}`} />
+          <span className="sync-frequency">· Tiempo real</span>
           <span>
             {ultimaConsulta
               ? `Sincronizado ${horaCorta(ultimaConsulta)}`

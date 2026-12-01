@@ -1,15 +1,16 @@
 .draw-editor {
   position: absolute;
-  z-index: 7;
+  z-index: 19;
 
-  top: 112px;
-  left: 15px;
+  top: 18px;
+  right: 76px;
+  left: auto;
 
   display: grid;
   gap: 11px;
 
-  width: min(330px, calc(100% - 30px));
-  max-height: calc(100% - 190px);
+  width: min(330px, calc(100% - 96px));
+  max-height: calc(100% - 36px);
 
   overflow-y: auto;
   padding: 15px;
@@ -154,16 +155,27 @@
   grid-column: 1 / -1;
 }
 
+@keyframes editorSlideFromToolbar {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
 .gps-app:not(.login-page):not(.login-loading) .draw-editor {
   position: absolute;
-  z-index: 12;
+  z-index: 19;
 
-  top: 16px;
-  left: 76px;
-  right: auto;
+  top: 18px;
+  right: 76px;
+  left: auto;
 
-  width: min(340px, calc(100% - 100px));
-  max-height: calc(100% - 32px);
+  width: min(335px, calc(100% - 96px));
+  max-height: calc(100% - 36px);
 
   overflow-y: auto;
   padding: 16px;
@@ -171,8 +183,9 @@
   color: #202124;
   background: #fff;
   border: 1px solid #dadce0;
-  border-radius: 9px;
-  box-shadow: 0 3px 14px rgba(60, 64, 67, 0.24);
+  border-radius: 10px;
+  box-shadow: 0 4px 16px rgba(60, 64, 67, 0.22);
+  animation: editorSlideFromToolbar 150ms ease-out;
 }
 
 .gps-app:not(.login-page):not(.login-loading) .draw-editor-heading strong {

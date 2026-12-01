@@ -829,7 +829,20 @@ export default function Home() {
     setDibujoFinalizado(!modoDibujo && nuevos.length >= minimo);
     setMensajeDibujo(nuevos.length ? `${nuevos.length} punto(s) restantes.` : 'Sin puntos.');
   }
-
+  function reanudarDibujo() {
+    if (!mapaRef.current || !mapaListo) return;
+    herramientaDibujoRef.current = { tipo: tipoGeocerca };
+    setModoDibujo(true);
+    setDibujoFinalizado(false);
+    setMensajeDibujo(
+      tipoGeocerca === 'circulo'
+        ? 'Haz clic en el mapa para fijar el centro.'
+        : tipoGeocerca === 'rectangulo'
+        ? 'Haz clic en la esquina faltante.'
+        : 'Haz clic en el mapa para agregar más puntos.'
+    );
+    mapaRef.current.getCanvas().style.cursor = 'crosshair';
+  }
   function cancelarEditor() {
     herramientaDibujoRef.current = null;
     puntosDibujoRef.current = [];
@@ -1102,6 +1115,7 @@ export default function Home() {
               puntosDibujo={puntosDibujo}
               mensajeDibujo={mensajeDibujo}
               deshacerPunto={deshacerPunto}
+              reanudarDibujo={reanudarDibujo}
               terminarDibujo={terminarDibujo}
               modoDibujo={modoDibujo}
               guardarGeocerca={guardarGeocerca}

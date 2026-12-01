@@ -10,6 +10,7 @@ export default function Sidebar({
   cargando,
   ultimaConsulta,
   dispositivos,
+  todosLosDispositivos,
   geocercas,
   eventos,
   busqueda,
@@ -21,6 +22,7 @@ export default function Sidebar({
   centrarGeocerca,
   editarGeocerca,
   cambiarEstadoGeocerca,
+  guardarAsignacionGeocerca,
   eliminarGeocerca,
   usuario,
   cerrarSesion,
@@ -29,15 +31,48 @@ export default function Sidebar({
   const [filtroDispositivoId, setFiltroDispositivoId] = useState('todos');
   const [modoVistaEventos, setModoVistaEventos] = useState('columnas'); // 'columnas' | 'cronologico'
 
+  // Estado para asignación de geocercas a dispositivos específicos
+  const [geoAsignandoId, setGeoAsignandoId] = useState(null);
+  const [asignarTodos, setAsignarTodos] = useState(true);
+  const [seleccionDispositivos, setSeleccionDispositivos] = useState([]);
+  const [guardandoAsignacion, setGuardandoAsignacion] = useState(false);
+
+  const listaCompletaDispositivos = todosLosDispositivos ?? dispositivos;
+
   const cantidadEnLinea = dispositivos.filter(
     (d) => estadoSenal(d.ultima_ubicacion).enLinea
   ).length;
 
   const nombreDispositivo = (id) =>
-    dispositivos.find((d) => d.id === id)?.nombre ?? 'Dispositivo';
+    listaCompletaDispositivos.find((d) => d.id === id)?.nombre ?? 'Dispositivo';
 
   const obtenerNombreGeocerca = (id) =>
     geocercas.find((g) => g.id === id)?.nombre ?? 'Zona';
+
+  function abrirAsignacion(geo) {
+    if (geoAsignandoId === geo.id) {
+      setGeoAsignandoId(null);
+      return;
+    }
+    setGeoAsignandoId(geo.id);
+    setAsignarTodos(geo.aplica_todos !== false);
+    setSeleccionDispositivos(geo.dispositivosAsignadosIds ?? []);
+  }
+
+  function alternarDispositivoAsignado(dispId) {
+    setAsignarTodos(false);
+    setSeleccionDispositivos((prev) =>
+      prev.includes(dispId) ? prev.filter((id) => id !== dispId) : [...prev, dispId]
+    );
+  }
+
+  async function confirmarAsignacion(geoId) {
+    if (!guardarAsignacionGeocerca) return;
+    setGuardandoAsignacion(true);
+    const ok = await guardarAsignacionGeocerca(geoId, asignarTodos, seleccionDispositivos);
+    setGuardandoAsignacion(false);
+    if (ok) setGeoAsignandoId(null);
+  }
 
   // Filtrado de eventos por dispositivo seleccionado
   const eventosPorDispositivo = eventos.filter((ev) => {
@@ -83,13 +118,13 @@ export default function Sidebar({
           </button>
         </div>
         <div className="sidebar-sync-line">
-          <span className="sync-frequency">· Tiempo real</span>
+          <span className={`status-dot ${ultimaConsulta ? 'is-active' : 'is-inactive'}`} />
           <span>
             {ultimaConsulta
               ? `Sincronizado ${horaCorta(ultimaConsulta)}`
               : 'Esperando sincronización'}
           </span>
-          <span className="sync-frequency">· cada 5 s</span>
+          <span className="sync-frequency">· Tiempo real</span>
         </div>
       </div>
 
@@ -275,7 +310,7 @@ export default function Sidebar({
         )}
 
         {/* =========================================================
-            SECCIÓN GEOCERCAS (CON DIMENSIONES Y DISPOSITIVOS DENTRO)
+            SECCIÓN GEOCERCAS (CON DIMENSIONES, OCUPANTES Y ASIGNACIÓN)
         ========================================================= */}
         {(seccionLateral === 'todos' || seccionLateral === 'geocercas') && (
           <section className="sidebar-section">
@@ -296,6 +331,7 @@ export default function Sidebar({
                 {geocercas.map((geo) => {
                   const dims = calcularDimensionesGeocerca(geo);
                   const dispositivosAdentro = geo.dispositivosDentro ?? [];
+                  const idsAsignados = geo.dispositivosAsignadosIds ?? [];
 
                   return (
                     <div className="geofence-card-pro" key={geo.id}>
@@ -339,6 +375,20 @@ export default function Sidebar({
                         )}
                       </div>
 
+                      {/* RESUMEN DE ASIGNACIÓN */}
+                      <div className="geofence-assign-summary">
+                        <span>Asignada a: </span>
+                        {geo.aplica_todos !== false ? (
+                          <strong>Todos los dispositivos</strong>
+                        ) : idsAsignados.length > 0 ? (
+                          <strong>
+                            {idsAsignados.map((id) => nombreDispositivo(id)).join(', ')}
+                          </strong>
+                        ) : (
+                          <strong className="assign-none">Ningún dispositivo</strong>
+                        )}
+                      </div>
+
                       {/* ACCIONES DE LA GEOCERCA */}
                       <div className="geofence-actions-bar">
                         <button
@@ -347,6 +397,15 @@ export default function Sidebar({
                           onClick={() => centrarGeocerca(geo)}
                         >
                           Centrar
+                        </button>
+                        <button
+                          type="button"
+                          className={`button btn-mini ${
+                            geoAsignandoId === geo.id ? 'button-primary' : 'button-secondary'
+                          }`}
+                          onClick={() => abrirAsignacion(geo)}
+                        >
+                          Asignar
                         </button>
                         <button
                           type="button"
@@ -370,6 +429,62 @@ export default function Sidebar({
                           Eliminar
                         </button>
                       </div>
+
+                      {/* PANEL DESPLEGABLE PARA ASIGNAR A QUÉ DISPOSITIVO SÍ Y A CUÁL NO */}
+                      {geoAsignandoId === geo.id && (
+                        <div className="geofence-assign-panel">
+                          <label className="assign-option assign-option-all">
+                            <input
+                              type="checkbox"
+                              checked={asignarTodos}
+                              onChange={(e) => {
+                                const marcar = e.target.checked;
+                                setAsignarTodos(marcar);
+                                if (marcar) setSeleccionDispositivos([]);
+                              }}
+                            />
+                            <span>Aplicar a todos los dispositivos</span>
+                          </label>
+
+                          <div className="assign-device-list">
+                            {listaCompletaDispositivos.length === 0 ? (
+                              <span className="occupants-empty">No hay dispositivos disponibles</span>
+                            ) : (
+                              listaCompletaDispositivos.map((d) => {
+                                const marcado = !asignarTodos && seleccionDispositivos.includes(d.id);
+                                return (
+                                  <label className="assign-option" key={d.id}>
+                                    <input
+                                      type="checkbox"
+                                      checked={marcado}
+                                      onChange={() => alternarDispositivoAsignado(d.id)}
+                                    />
+                                    <span>{d.nombre}</span>
+                                  </label>
+                                );
+                              })
+                            )}
+                          </div>
+
+                          <div className="assign-panel-actions">
+                            <button
+                              type="button"
+                              className="button button-primary btn-mini"
+                              onClick={() => confirmarAsignacion(geo.id)}
+                              disabled={guardandoAsignacion}
+                            >
+                              {guardandoAsignacion ? 'Guardando...' : 'Guardar asignación'}
+                            </button>
+                            <button
+                              type="button"
+                              className="button button-quiet btn-mini"
+                              onClick={() => setGeoAsignandoId(null)}
+                            >
+                              Cancelar
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -403,7 +518,7 @@ export default function Sidebar({
                   onChange={(e) => setFiltroDispositivoId(e.target.value)}
                 >
                   <option value="todos">Todos los dispositivos</option>
-                  {dispositivos.map((d) => (
+                  {listaCompletaDispositivos.map((d) => (
                     <option key={d.id} value={d.id}>
                       {d.nombre}
                     </option>

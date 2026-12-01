@@ -40,7 +40,6 @@ export default function Home() {
   const cargaEnCursoRef = useRef(false);
   const herramientaDibujoRef = useRef(null);
   const puntosDibujoRef = useRef([]);
-  const alertaTimerRef = useRef(null);
 
   const [correo, setCorreo] = useState('');
   const [contrasena, setContrasena] = useState('');
@@ -56,7 +55,7 @@ export default function Home() {
   const [dispositivos, setDispositivos] = useState([]);
   const [geocercas, setGeocercas] = useState([]);
   const [eventos, setEventos] = useState([]);
-  const [alertaEvento, setAlertaEvento] = useState(null);
+  const [asignacionesGeocerca, setAsignacionesGeocerca] = useState([]);
   const [dispositivoSeleccionadoId, setDispositivoSeleccionadoId] = useState(null);
   const [error, setError] = useState('');
   const [ultimaConsulta, setUltimaConsulta] = useState(null);
@@ -74,11 +73,6 @@ export default function Home() {
   const [geocercaEditando, setGeocercaEditando] = useState(null);
   const [guardandoGeocerca, setGuardandoGeocerca] = useState(false);
   const [mensajeDibujo, setMensajeDibujo] = useState('');
-
-  const dispositivosRef = useRef([]);
-  useEffect(() => {
-    dispositivosRef.current = dispositivos;
-  }, [dispositivos]);
 
   // Sincronización de tema
   useEffect(() => {
@@ -135,6 +129,7 @@ export default function Home() {
       setDispositivos([]);
       setGeocercas([]);
       setEventos([]);
+      setAsignacionesGeocerca([]);
       return;
     }
 
@@ -175,7 +170,7 @@ export default function Home() {
     }
 
     try {
-      const [resDisp, resGeo, resEv] = await Promise.all([
+      const [resDisp, resGeo, resEv, resAsig] = await Promise.all([
         supabase
           .from('dispositivos')
           .select('id,nombre,descripcion,creado_en,device_id')
@@ -183,7 +178,7 @@ export default function Home() {
         supabase
           .from('geocercas')
           .select(
-            'id,propietario_id,nombre,descripcion,latitud,longitud,radio_m,activa,tipo,geometria,creado_en'
+            'id,propietario_id,nombre,descripcion,latitud,longitud,radio_m,activa,tipo,geometria,creado_en,aplica_todos'
           )
           .order('creado_en', { ascending: false }),
         supabase
@@ -194,11 +189,15 @@ export default function Home() {
           .order('ocurrido_en', { ascending: false })
           .order('id', { ascending: false })
           .limit(100),
+        supabase
+          .from('geocerca_dispositivos')
+          .select('geocerca_id,dispositivo_id'),
       ]);
 
       if (resDisp.error) throw resDisp.error;
       if (resGeo.error) throw resGeo.error;
       if (resEv.error) throw resEv.error;
+      if (resAsig.error) throw resAsig.error;
 
       const listaDisp = resDisp.data ?? [];
       const ubicacionesPromesas = await Promise.all(
@@ -237,6 +236,7 @@ export default function Home() {
 
       setGeocercas(resGeo.data ?? []);
       setEventos(eventosOrdenados);
+      setAsignacionesGeocerca(resAsig.data ?? []);
       setUltimaConsulta(new Date().toISOString());
     } catch (err) {
       setError('Error al sincronizar datos: ' + (err?.message ?? ''));
@@ -246,33 +246,7 @@ export default function Home() {
     }
   }, []);
 
-  // Enriquecer datos con ocupantes y ubicaciones dentro de zonas
-  const dispositivosEnriquecidos = useMemo(() => {
-    return dispositivos.map((disp) => {
-      const u = disp.ultima_ubicacion;
-      const dentroDe = u
-        ? geocercasQueContienenPunto(u.latitud, u.longitud, geocercas)
-        : [];
-      return { ...disp, geocercasActuales: dentroDe };
-    });
-  }, [dispositivos, geocercas]);
-
-  const geocercasEnriquecidas = useMemo(() => {
-    return geocercas.map((geo) => {
-      const ocupantes = dispositivosEnriquecidos
-        .filter((d) => d.geocercasActuales?.some((g) => g.id === geo.id))
-        .map((d) => d.nombre);
-      return { ...geo, dispositivosDentro: ocupantes };
-    });
-  }, [geocercas, dispositivosEnriquecidos]);
-
-  // Ref para acceder a geocercas enriquecidas en eventos de Mapbox y Realtime sin cierres obsoletos
-  const geocercasRef = useRef([]);
-  useEffect(() => {
-    geocercasRef.current = geocercasEnriquecidas;
-  }, [geocercasEnriquecidas]);
-
-  // Sincronización en tiempo real (WebSockets) + alertas flotantes + polling de respaldo
+  // Sincronización en tiempo real (WebSockets) + polling de respaldo
   useEffect(() => {
     if (rol !== 'admin' || !supabase) return;
 
@@ -300,34 +274,20 @@ export default function Home() {
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'eventos_geocerca' },
-        (payload) => {
-          const ev = payload.new;
-          if (ev) {
-            const nombreDisp =
-              dispositivosRef.current.find((d) => d.id === ev.dispositivo_id)?.nombre ??
-              'Dispositivo';
-            const nombreGeo =
-              geocercasRef.current.find((g) => g.id === ev.geocerca_id)?.nombre ?? 'Zona';
-
-            setAlertaEvento({
-              id: ev.id,
-              tipo: ev.tipo,
-              dispositivo: nombreDisp,
-              geocerca: nombreGeo,
-              hora: fecha(ev.ocurrido_en),
-            });
-
-            if (alertaTimerRef.current) window.clearTimeout(alertaTimerRef.current);
-            alertaTimerRef.current = window.setTimeout(() => {
-              setAlertaEvento(null);
-            }, 6000);
-          }
+        () => {
           cargarDatos({ silencioso: true });
         }
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'geocercas' },
+        () => {
+          cargarDatos({ silencioso: true });
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'geocerca_dispositivos' },
         () => {
           cargarDatos({ silencioso: true });
         }
@@ -340,10 +300,49 @@ export default function Home() {
 
     return () => {
       window.clearInterval(intervalo);
-      if (alertaTimerRef.current) window.clearTimeout(alertaTimerRef.current);
       supabase.removeChannel(canalRealtime);
     };
   }, [rol, cargarDatos]);
+
+  // Enriquecer datos considerando solo las geocercas asignadas a cada dispositivo
+  const dispositivosEnriquecidos = useMemo(() => {
+    return dispositivos.map((disp) => {
+      const u = disp.ultima_ubicacion;
+      const geocercasDelDisp = geocercas.filter(
+        (g) =>
+          g.aplica_todos !== false ||
+          asignacionesGeocerca.some(
+            (a) => a.geocerca_id === g.id && a.dispositivo_id === disp.id
+          )
+      );
+      const dentroDe = u
+        ? geocercasQueContienenPunto(u.latitud, u.longitud, geocercasDelDisp)
+        : [];
+      return { ...disp, geocercasActuales: dentroDe };
+    });
+  }, [dispositivos, geocercas, asignacionesGeocerca]);
+
+  const geocercasEnriquecidas = useMemo(() => {
+    return geocercas.map((geo) => {
+      const ocupantes = dispositivosEnriquecidos
+        .filter((d) => d.geocercasActuales?.some((g) => g.id === geo.id))
+        .map((d) => d.nombre);
+      const dispositivosAsignadosIds = asignacionesGeocerca
+        .filter((a) => a.geocerca_id === geo.id)
+        .map((a) => a.dispositivo_id);
+      return {
+        ...geo,
+        dispositivosDentro: ocupantes,
+        dispositivosAsignadosIds,
+      };
+    });
+  }, [geocercas, dispositivosEnriquecidos, asignacionesGeocerca]);
+
+  // Ref para acceder a geocercas enriquecidas en eventos de Mapbox sin cierres obsoletos
+  const geocercasRef = useRef([]);
+  useEffect(() => {
+    geocercasRef.current = geocercasEnriquecidas;
+  }, [geocercasEnriquecidas]);
 
   // Trazar línea punteada del recorrido reciente del dispositivo seleccionado
   useEffect(() => {
@@ -439,7 +438,7 @@ export default function Home() {
         return;
       }
 
-      // 1. Clic en dispositivo: abrir popup seguro y seleccionar para trazar su ruta
+      // 1. Clic en dispositivo: abrir popup y seleccionar para trazar su ruta
       if (mapa.getLayer('dispositivos-puntos')) {
         const elementos = mapa.queryRenderedFeatures(evento.point, {
           layers: ['dispositivos-puntos'],
@@ -450,21 +449,11 @@ export default function Home() {
 
           const contenido = document.createElement('div');
           contenido.className = 'map-popup-content';
-          const titulo = document.createElement('strong');
-          titulo.textContent = prop.nombre || 'Dispositivo';
-          contenido.appendChild(titulo);
-
-          const estado = document.createElement('p');
-          estado.textContent =
-            String(prop.enLinea) === 'true' ? 'En línea' : 'Inactivo / sin señal';
-          contenido.appendChild(estado);
-
-          if (prop.fecha) {
-            const ultima = document.createElement('p');
-            ultima.textContent = `Última: ${prop.fecha}`;
-            contenido.appendChild(ultima);
-          }
-
+          contenido.innerHTML = `
+            <strong>${prop.nombre || 'Dispositivo'}</strong>
+            <p>${prop.enLinea ? 'En línea' : 'Inactivo / sin señal'}</p>
+            ${prop.fecha ? `<p>Última: ${prop.fecha}</p>` : ''}
+          `;
           new mapboxgl.Popup({ offset: 12, closeButton: true })
             .setLngLat(elementos[0].geometry.coordinates.slice())
             .setDOMContent(contenido)
@@ -473,7 +462,7 @@ export default function Home() {
         }
       }
 
-      // 2. Clic en Geocerca: popup seguro con dimensiones y ocupantes
+      // 2. Clic en Geocerca: popup con dimensiones y ocupantes
       const capasGeocerca = ['geocercas-relleno', 'geocercas-borde'].filter((id) =>
         mapa.getLayer(id)
       );
@@ -498,27 +487,15 @@ export default function Home() {
                 ? geo.dispositivosDentro.join(', ')
                 : 'Ninguno';
 
-            const contenido = document.createElement('div');
-            contenido.className = 'map-popup-content';
-
-            const titulo = document.createElement('strong');
-            titulo.textContent = geo.nombre;
-            contenido.appendChild(titulo);
-
-            const detalle = document.createElement('p');
-            detalle.textContent = `${etiquetaTipoGeocerca(geo)}${dimTexto ? ` · ${dimTexto}` : ''}`;
-            contenido.appendChild(detalle);
-
-            const ocupantes = document.createElement('p');
-            const label = document.createElement('strong');
-            label.textContent = 'Dentro: ';
-            ocupantes.appendChild(label);
-            ocupantes.appendChild(document.createTextNode(dentro));
-            contenido.appendChild(ocupantes);
-
             new mapboxgl.Popup({ offset: 10, closeButton: true })
               .setLngLat(evento.lngLat)
-              .setDOMContent(contenido)
+              .setHTML(`
+                <div class="map-popup-content">
+                  <strong>${geo.nombre}</strong>
+                  <p>${etiquetaTipoGeocerca(geo)} ${dimTexto ? `· ${dimTexto}` : ''}</p>
+                  <p><strong>Dentro:</strong> ${dentro}</p>
+                </div>
+              `)
               .addTo(mapa);
           }
         }
@@ -971,7 +948,7 @@ export default function Home() {
           .from('geocercas')
           .update(datos)
           .eq('id', geocercaEditando)
-          .select('id,propietario_id,nombre,descripcion,latitud,longitud,radio_m,activa,tipo,geometria,creado_en')
+          .select('id,propietario_id,nombre,descripcion,latitud,longitud,radio_m,activa,tipo,geometria,creado_en,aplica_todos')
           .single();
       } else {
         const {
@@ -982,7 +959,7 @@ export default function Home() {
         respuesta = await supabase
           .from('geocercas')
           .insert({ ...datos, propietario_id: usuarioAuth.id, activa: true })
-          .select('id,propietario_id,nombre,descripcion,latitud,longitud,radio_m,activa,tipo,geometria,creado_en')
+          .select('id,propietario_id,nombre,descripcion,latitud,longitud,radio_m,activa,tipo,geometria,creado_en,aplica_todos')
           .single();
       }
 
@@ -1018,6 +995,56 @@ export default function Home() {
     );
   }
 
+  async function guardarAsignacionGeocerca(geocercaId, aplicaTodos, idsSeleccionados) {
+    if (!supabase) return false;
+    setError('');
+    try {
+      const { error: errUpd } = await supabase
+        .from('geocercas')
+        .update({ aplica_todos: aplicaTodos })
+        .eq('id', geocercaId);
+      if (errUpd) throw errUpd;
+
+      const { error: errDel } = await supabase
+        .from('geocerca_dispositivos')
+        .delete()
+        .eq('geocerca_id', geocercaId);
+      if (errDel) throw errDel;
+
+      if (!aplicaTodos && idsSeleccionados.length > 0) {
+        const filas = idsSeleccionados.map((dispositivo_id) => ({
+          geocerca_id: geocercaId,
+          dispositivo_id,
+        }));
+        const { error: errIns } = await supabase
+          .from('geocerca_dispositivos')
+          .insert(filas);
+        if (errIns) throw errIns;
+      }
+
+      setGeocercas((actuales) =>
+        actuales.map((g) =>
+          g.id === geocercaId ? { ...g, aplica_todos: aplicaTodos } : g
+        )
+      );
+      setAsignacionesGeocerca((actuales) => {
+        const restantes = actuales.filter((a) => a.geocerca_id !== geocercaId);
+        if (aplicaTodos) return restantes;
+        return [
+          ...restantes,
+          ...idsSeleccionados.map((dispositivo_id) => ({
+            geocerca_id: geocercaId,
+            dispositivo_id,
+          })),
+        ];
+      });
+      return true;
+    } catch (err) {
+      setError('No se pudo guardar la asignación: ' + (err?.message ?? ''));
+      return false;
+    }
+  }
+
   async function eliminarGeocerca(geo) {
     if (!window.confirm(`¿Eliminar la geocerca "${geo.nombre}"?`)) return;
     const { error: err } = await supabase.from('geocercas').delete().eq('id', geo.id);
@@ -1026,6 +1053,7 @@ export default function Home() {
       return;
     }
     setGeocercas((actuales) => actuales.filter((g) => g.id !== geo.id));
+    setAsignacionesGeocerca((actuales) => actuales.filter((a) => a.geocerca_id !== geo.id));
   }
 
   async function iniciarSesion(evento) {
@@ -1106,6 +1134,7 @@ export default function Home() {
           cargando={cargando}
           ultimaConsulta={ultimaConsulta}
           dispositivos={dispositivosFiltrados}
+          todosLosDispositivos={dispositivos}
           geocercas={geocercasFiltradas}
           eventos={eventosFiltrados}
           busqueda={busqueda}
@@ -1117,6 +1146,7 @@ export default function Home() {
           centrarGeocerca={centrarGeocerca}
           editarGeocerca={editarGeocerca}
           cambiarEstadoGeocerca={cambiarEstadoGeocerca}
+          guardarAsignacionGeocerca={guardarAsignacionGeocerca}
           eliminarGeocerca={eliminarGeocerca}
           usuario={usuario}
           cerrarSesion={cerrarSesion}
@@ -1136,37 +1166,6 @@ export default function Home() {
               <div ref={mapaContenedor} className="map-canvas" />
             )}
 
-            {/* Alerta emergente en tiempo real (Supabase Realtime) */}
-            {alertaEvento && (
-              <div
-                className={`map-realtime-toast toast-${alertaEvento.tipo}`}
-                role="status"
-                aria-live="polite"
-              >
-                <span className="toast-dot" />
-                <div className="toast-copy">
-                  <strong>
-                    {alertaEvento.tipo === 'entrada'
-                      ? 'Entrada a geocerca'
-                      : alertaEvento.tipo === 'salida'
-                      ? 'Salida de geocerca'
-                      : 'Cruce de línea'}
-                  </strong>
-                  <span>
-                    {alertaEvento.dispositivo} · {alertaEvento.geocerca}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  className="toast-close"
-                  onClick={() => setAlertaEvento(null)}
-                  aria-label="Cerrar alerta"
-                >
-                  ×
-                </button>
-              </div>
-            )}
-
             {/* Barra flotante de herramientas de dibujo en la esquina superior derecha */}
             <BarraHerramientas
               editorGeocercaAbierto={editorGeocercaAbierto}
@@ -1182,7 +1181,7 @@ export default function Home() {
               centrarMapa={centrarMapa}
             />
 
-            {/* Editor de geocercas flotante acoplado a la barra */}
+            {/* Editor de geocercas flotante */}
             <EditorGeocerca
               editorGeocercaAbierto={editorGeocercaAbierto}
               geocercaEditando={geocercaEditando}

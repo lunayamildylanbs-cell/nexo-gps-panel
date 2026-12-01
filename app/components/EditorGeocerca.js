@@ -13,6 +13,7 @@ export default function EditorGeocerca({
   puntosDibujo,
   mensajeDibujo,
   deshacerPunto,
+  reanudarDibujo,
   terminarDibujo,
   modoDibujo,
   guardarGeocerca,
@@ -22,6 +23,13 @@ export default function EditorGeocerca({
 
   const minimoPuntos =
     tipoGeocerca === 'circulo' ? 1 : tipoGeocerca === 'rectangulo' || tipoGeocerca === 'linea' ? 2 : 3;
+
+  const puedeAgregarPunto =
+    !modoDibujo &&
+    (tipoGeocerca === 'poligono' ||
+      tipoGeocerca === 'linea' ||
+      (tipoGeocerca === 'circulo' && puntosDibujo.length < 1) ||
+      (tipoGeocerca === 'rectangulo' && puntosDibujo.length < 2));
 
   return (
     <section className="draw-editor" aria-label="Editor de geocercas">
@@ -100,10 +108,18 @@ export default function EditorGeocerca({
         <button
           type="button"
           className="button button-secondary"
+          onClick={reanudarDibujo}
+          disabled={!puedeAgregarPunto}
+        >
+          + Añadir punto
+        </button>
+        <button
+          type="button"
+          className="button button-secondary"
           onClick={deshacerPunto}
           disabled={!puntosDibujo.length}
         >
-          Deshacer punto
+          Deshacer
         </button>
         <button
           type="button"
